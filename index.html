@@ -3,21 +3,44 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#111827">
+<meta name="theme-color" content="#0b0d1a">
 <link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800&display=swap">
 <title>أسطورة الأفق</title>
 <style>
-*{box-sizing:border-box}
-body{margin:0;font-family:system-ui,sans-serif;background:#111827;color:#f3f4f6}
-main{max-width:520px;margin:auto;padding:16px 16px 90px}
-h1{font-size:22px}h2{font-size:18px}
-.card{background:#1f2937;border-radius:14px;padding:14px;margin:10px 0}
-.muted{color:#9ca3af;font-size:14px;white-space:pre-wrap}
-input,textarea,select,button{font:inherit;width:100%;padding:11px;margin:5px 0;border-radius:10px;border:1px solid #374151;background:#0b1220;color:inherit}
-button{background:#059669;border:0;cursor:pointer}
-button.alt{background:#374151}
-nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:4px;padding:8px;background:#0b1220}
-nav button{font-size:14px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:Tajawal,system-ui,sans-serif;background:radial-gradient(900px 420px at 80% -10%,#3b2a7a 0,transparent 60%),#0b0d1a;background-attachment:fixed;color:#eef0ff;min-height:100vh}
+main{max-width:520px;margin:auto;padding:18px 16px 110px}
+h1{font-size:26px;margin:0}h2{font-size:19px;margin:0 0 8px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+header .grow{flex:1;min-width:0}
+.avatar{width:44px;height:44px;flex:none;border-radius:14px;display:grid;place-items:center;font-weight:800;font-size:19px;background:linear-gradient(135deg,#7c5cff,#22d3ee)}
+.card{background:#151830;border:1px solid #262a4d;border-radius:20px;padding:16px;margin:12px 0;box-shadow:0 8px 24px #0005}
+.hero{background:linear-gradient(135deg,#6d4aff,#2563eb 70%,#0ea5e9);border:0}
+.hero .muted{color:#e0e7ff}
+.big{font-size:54px;font-weight:800;line-height:1.1;margin:8px 0}
+.bar{height:10px;border-radius:9px;background:#0004;overflow:hidden;margin:10px 0 6px}
+.bar i{display:block;height:100%;background:#fff;border-radius:9px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stats .card{margin:0;text-align:center;padding:12px 6px}
+.stats b{display:block;font-size:26px}
+.muted{color:#9aa0c8;font-size:14px;white-space:pre-wrap;margin:4px 0}
+.badge{display:inline-block;font-size:12px;font-weight:700;border-radius:99px;padding:4px 10px;margin-bottom:8px;background:#2b2f55}
+.badge.doing,.badge.open{background:#1d4ed8}.badge.review{background:#b45309}.badge.done,.badge.accepted{background:#047857}.badge.rejected{background:#9f1239}
+.row{display:flex;align-items:center;gap:12px}
+input,textarea,select,button{font:inherit;width:100%;padding:13px;margin:6px 0;border-radius:14px;border:1px solid #2d3158;background:#0e1124;color:inherit;color-scheme:dark}
+input:focus,textarea:focus,select:focus{outline:2px solid #7c5cff}
+button{background:linear-gradient(135deg,#7c5cff,#4f46e5);border:0;font-weight:700;cursor:pointer}
+button:active{transform:scale(.98)}
+button.alt{background:#232748}
+button.icon{width:44px;height:44px;flex:none;padding:0;margin:0}
+nav{position:fixed;bottom:12px;left:12px;right:12px;max-width:496px;margin:auto;display:flex;gap:4px;padding:6px;background:#151830ee;border:1px solid #2d3158;border-radius:22px}
+nav button{margin:0;padding:8px 2px;font-size:12px;background:none;color:#9aa0c8}
+nav button span{display:block;font-size:21px}
+nav button.on{background:#2b2660;color:#fff}
+.logo{width:84px;height:84px;margin:28px auto 12px;display:block;border-radius:24px}
+.center{text-align:center}
 </style>
 </head>
 <body>
@@ -57,7 +80,8 @@ function authScreen() {
     return run(db.auth.signUp({email:email.value, password:pass.value,
       options:{data:{name:name.value, job:job.value}}})).then(render);
   };
-  app.replaceChildren(el("h1", {textContent:"أسطورة الأفق"}),
+  app.replaceChildren(el("img", {src:"icon.png", alt:"", className:"logo"}),
+    el("h1", {textContent:"أسطورة الأفق", className:"center"}),
     card(email, pass, btn("دخول", login)),
     card(name, job, btn("حساب جديد (عبّي كل الخانات)", signup, "alt")));
 }
@@ -87,26 +111,33 @@ async function render() {
     if (!project) {
       if (!boss) return [card("ما في مشروع حالياً.")];
       const title = input("اسم المشروع"), date = input("", "date");
+      date.value = new Date(Date.now() + 14 * 864e5).toLocaleDateString("en-CA");
       return [card(el("h2", {textContent:"مشروع جديد"}), title, muted("موعد التسليم"), date,
         btn("افتح المشروع", () => title.value.trim() && date.value &&
           act(db.from("projects").insert({title:title.value.trim(), deadline:date.value}))))];
     }
     const days = Math.round((new Date(project.deadline) - new Date(new Date().toLocaleDateString("en-CA"))) / 864e5);
-    const done = mine.filter(t => t.status === "done").length;
-    return [card(el("h2", {textContent:project.title}),
-      el("div", {textContent: days >= 0 ? "باقي " + days + " يوم" : "متأخر " + -days + " يوم"}),
-      muted("التسليم: " + project.deadline),
-      muted("المهام الخالصة: " + done + " من " + mine.length),
+    const count = st => mine.filter(t => t.status === st).length;
+    const pct = mine.length ? Math.round(count("done") * 100 / mine.length) : 0;
+    const fill = el("i"); fill.style.width = pct + "%";
+    const stat = (n, label) => card(el("b", {textContent:n}), muted(label));
+    return [el("div", {className:"card hero"}, el("h2", {textContent:project.title}),
+        el("div", {className:"big", textContent:Math.abs(days)}),
+        muted((days >= 0 ? "يوم باقي" : "يوم تأخير") + " • التسليم " + project.deadline),
+        el("div", {className:"bar"}, fill), muted("نسبة الإنجاز " + pct + "%")),
+      el("div", {className:"stats"}, stat(count("new") + count("doing"), "للشغل"),
+        stat(count("review"), "للمراجعة"), stat(count("done"), "خلصت")),
       boss && btn("سكّر المشروع", () => confirm("متأكد؟") &&
-        act(db.from("projects").update({active:false}).eq("id", project.id)), "alt"))];
+        act(db.from("projects").update({active:false}).eq("id", project.id)), "alt")];
   }
 
   function taskCard(t) {
     const move = s => act(db.rpc("set_task_status", {task_id:t.id, new_status:s}));
     const set = s => act(db.from("tasks").update({status:s}).eq("id", t.id));
     const own = t.assignee === me.id && t.status !== "done";
-    return card(el("b", {textContent:t.title}), muted(t.details),
-      muted(nameOf(t.assignee) + " • " + STATUS[t.status] + (t.due ? " • " + t.due : "")),
+    return card(el("span", {className:"badge " + t.status, textContent:STATUS[t.status]}),
+      el("h2", {textContent:t.title}), muted(t.details),
+      muted(nameOf(t.assignee) + (t.due ? " • " + t.due : "")),
       own && t.status !== "doing" && btn("بلشت فيها", () => move("doing"), "alt"),
       own && t.status !== "review" && btn("خلصت، راجعها", () => move("review")),
       boss && t.status !== "done" && btn("وافق (خلصت)", () => set("done")),
@@ -134,26 +165,35 @@ async function render() {
     const set = (i, status) => act(db.from("ideas").update({status}).eq("id", i.id));
     return [card(title, body, btn("اقترح", () => title.value.trim() &&
         act(db.from("ideas").insert({title:title.value.trim(), body:body.value})))),
-      ...ideas.map(i => card(el("b", {textContent:i.title}), muted(i.body),
-        muted(nameOf(i.author) + " • " + labels[i.status]),
+      ...ideas.map(i => card(el("span", {className:"badge " + i.status, textContent:labels[i.status]}),
+        el("h2", {textContent:i.title}), muted(i.body), muted(nameOf(i.author)),
         boss && btn("اقبل", () => set(i, "accepted")),
         boss && btn("ارفض", () => set(i, "rejected"), "alt")))];
   }
 
   function teamView() {
     const set = (p, v) => act(db.from("profiles").update(v).eq("id", p.id));
-    return [...people.map(p => card(el("b", {textContent:p.name}),
-      muted(p.job + " • " + (p.role === "manager" ? "مدير" : "عضو") + (p.approved ? "" : " • بانتظار الموافقة")),
+    return [...people.map(p => card(el("div", {className:"row"},
+        el("div", {className:"avatar", textContent:p.name[0]}),
+        el("div", {}, el("b", {textContent:p.name}), muted(p.job + " • " + (p.role === "manager" ? "مدير" : "عضو") + (p.approved ? "" : " • بانتظار الموافقة")))),
       boss && p.id !== me.id && (p.approved
         ? btn("وقّف الحساب", () => set(p, {approved:false}), "alt")
         : btn("وافق", () => set(p, {approved:true}))))), out];
   }
 
   const names = {project:"المشروع", tasks:boss ? "المهام" : "مهامي", ideas:"الأفكار", team:"الفريق"};
-  app.replaceChildren(el("h1", {textContent:names[tab]}), btn("تحديث", render, "alt"),
-    ...views[tab](),
-    el("nav", {}, Object.keys(names).map(k =>
-      btn(names[k], () => { tab = k; render(); }, k === tab ? "" : "alt"))));
+  const icons = {project:"🚀", tasks:"✅", ideas:"💡", team:"👥"};
+  const navButton = k => {
+    const b = btn("", () => { tab = k; render(); }, k === tab ? "on" : "");
+    b.append(el("span", {textContent:icons[k]}), names[k]);
+    return b;
+  };
+  app.replaceChildren(el("header", {},
+      el("div", {className:"avatar", textContent:me.name[0]}),
+      el("div", {className:"grow"}, el("h1", {textContent:names[tab]}), muted("أهلاً " + me.name)),
+      btn("↻", render, "alt icon")),
+    ...views[tab]().filter(Boolean),
+    el("nav", {}, Object.keys(names).map(navButton)));
 }
 
 if (!window.supabase) app.textContent = "ما تحمّل الاتصال، جرّب تحدّث الصفحة.";
