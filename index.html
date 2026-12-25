@@ -47,6 +47,11 @@ nav button.on{background:#2b2660;color:#fff}
 .steps div{flex:1;text-align:center;font-size:11px;padding:8px 0;border-radius:10px;background:#232748;color:#9aa0c8}
 .steps div.past{background:#064e3b;color:#d1fae5}
 .steps div.now{background:#7c5cff;color:#fff;font-weight:800}
+.chat{display:flex;flex-direction:column;gap:6px;height:52vh;overflow-y:auto;padding:4px 0}
+.msg{max-width:80%;align-self:flex-end;background:#1d2040;border-radius:16px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.mine{align-self:flex-start;background:#4f46e5}
+.msg small{display:block;opacity:.7;font-size:11px}
+nav button.unread span::after{content:"";display:inline-block;width:9px;height:9px;border-radius:9px;background:#f43f5e;vertical-align:top}
 details summary{cursor:pointer;padding:8px 0;color:#c4b5fd}
 </style>
 </head>
@@ -62,6 +67,7 @@ const STATUS = {new:"جديدة", doing:"قيد الشغل", review:"بانتظ�
 const STAGES = {idea:"فكرة", design:"تصميم", code:"برمجة", test:"تجربة", release:"نشر"};
 const opened = new Set();
 let db, me, tab = "project";
+let channel = null, unread = false, chatWith = "", draft = "", onMessage = null;
 
 function el(tag, props = {}, ...kids) {
   const node = Object.assign(document.createElement(tag), props);
@@ -97,7 +103,11 @@ function authScreen() {
 
 async function render() {
   const {data:{session}} = await db.auth.getSession();
-  if (!session) return authScreen();
+  if (!session) {
+    if (channel) { db.removeChannel(channel); channel = null; }
+    draft = ""; chatWith = ""; unread = false;
+    return authScreen();
+  }
   me = await run(db.from("profiles").select().eq("id", session.user.id).single());
   const out = btn("خروج", () => db.auth.signOut().then(render), "alt");
   if (!me.approved) {
@@ -114,6 +124,16 @@ async function render() {
     run(db.from("votes").select())
   ]);
   const boss = me.role === "manager";
+  if (!channel) {
+    channel = db.channel("chat").on("postgres_changes",
+      {event:"INSERT", schema:"public", table:"messages"}, payload => {
+        if (tab === "chat" && onMessage) return onMessage();
+        if (payload.new.author === me.id) return;
+        unread = true;
+        document.getElementById("chatTab")?.classList.add("unread");
+      }).subscribe();
+  }
+  onMessage = null;
   const project = projects.find(p => p.active);
   const mine = project ? tasks.filter(t => t.project_id === project.id) : [];
   const nameOf = id => people.find(p => p.id === id)?.name ?? "";
@@ -123,7 +143,45 @@ async function render() {
   mine.sort((a, b) => weight(a) - weight(b));
   const stageSelect = value => el("select", {}, Object.keys(STAGES).map(k =>
     el("option", {value:k, textContent:"مرحلة: " + STAGES[k], selected:k === value})));
-  const views = {reports:reportsView, project:projectView, tasks:tasksView, ideas:ideasView, team:teamView};
+  function chatView() {
+    unread = false;
+    const to = el("select", {}, el("option", {value:"", textContent:"👥 الفريق كله"}),
+      people.filter(p => p.approved && p.id !== me.id).map(p =>
+        el("option", {value:p.id, textContent:"🔒 خاص مع " + p.name, selected:p.id === chatWith})));
+    const list = el("div", {className:"chat"});
+    const text = input("اكتب رسالة");
+    text.value = draft;
+    text.oninput = () => { draft = text.value; };
+    const load = async () => {
+      let q = db.from("messages").select().order("id", {ascending:false}).limit(100);
+      q = chatWith
+        ? q.or(`and(author.eq.${me.id},recipient.eq.${chatWith}),and(author.eq.${chatWith},recipient.eq.${me.id})`)
+        : q.is("recipient", null);
+      const asked = chatWith, rows = await run(q);
+      if (asked !== chatWith) return;
+      list.replaceChildren(...rows.reverse().map(m =>
+        el("div", {className:"msg" + (m.author === me.id ? " mine" : "")},
+          el("small", {textContent:nameOf(m.author) + " • " + new Date(m.created_at)
+            .toLocaleString("ar-SY", {day:"numeric", month:"numeric", hour:"2-digit", minute:"2-digit"})}),
+          m.body)));
+      list.scrollTop = list.scrollHeight;
+    };
+    const send = async () => {
+      const body = text.value.trim();
+      if (!body) return;
+      text.value = draft = "";
+      const {error} = await db.from("messages").insert({body, recipient:chatWith || null});
+      if (error) { text.value = draft = body; return alert(error.message); }
+      await load();
+    };
+    text.onkeydown = e => { if (e.key === "Enter") send(); };
+    to.onchange = () => { chatWith = to.value; load(); };
+    onMessage = load;
+    setTimeout(load);
+    return [to, list, text, btn("ابعت", send)];
+  }
+
+  const views = {chat:chatView, reports:reportsView, project:projectView, tasks:tasksView, ideas:ideasView, team:teamView};
 
   function projectView() {
     if (!project) {
@@ -292,11 +350,12 @@ async function render() {
         : btn("وافق", () => set(p, {approved:true}))))), out];
   }
 
-  const names = {project:"المشروع", tasks:boss ? "المهام" : "مهامي", reports:"اليومي", ideas:"الأفكار", team:"الفريق"};
-  const icons = {reports:"📝", project:"🚀", tasks:"✅", ideas:"💡", team:"👥"};
+  const names = {project:"المشروع", tasks:boss ? "المهام" : "مهامي", reports:"اليومي", chat:"الدردشة", ideas:"الأفكار", team:"الفريق"};
+  const icons = {chat:"💬", reports:"📝", project:"🚀", tasks:"✅", ideas:"💡", team:"👥"};
   const navButton = k => {
     const b = btn("", () => { tab = k; render(); }, k === tab ? "on" : "");
     b.append(el("span", {textContent:icons[k]}), names[k]);
+    if (k === "chat") { b.id = "chatTab"; if (unread && tab !== "chat") b.classList.add("unread"); }
     return b;
   };
   app.replaceChildren(el("header", {},
