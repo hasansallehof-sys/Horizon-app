@@ -41,6 +41,13 @@ nav button span{display:block;font-size:21px}
 nav button.on{background:#2b2660;color:#fff}
 .logo{width:84px;height:84px;margin:28px auto 12px;display:block;border-radius:24px}
 .center{text-align:center}
+.late{border-color:#f43f5e;background:#2a1224}
+.badge.urgent,.badge.late{background:#e11d48;margin-inline-start:6px}
+.steps{display:flex;gap:4px;margin:10px 0}
+.steps div{flex:1;text-align:center;font-size:11px;padding:8px 0;border-radius:10px;background:#232748;color:#9aa0c8}
+.steps div.past{background:#064e3b;color:#d1fae5}
+.steps div.now{background:#7c5cff;color:#fff;font-weight:800}
+details summary{cursor:pointer;padding:8px 0;color:#c4b5fd}
 </style>
 </head>
 <body>
@@ -52,6 +59,8 @@ const SUPABASE_KEY = "sb_publishable_olSlyR0epxPJcBeUELULFQ_LspJcuFQ";
 
 const app = document.getElementById("app");
 const STATUS = {new:"جديدة", doing:"قيد الشغل", review:"بانتظار المراجعة", done:"خلصت"};
+const STAGES = {idea:"فكرة", design:"تصميم", code:"برمجة", test:"تجربة", release:"نشر"};
+const opened = new Set();
 let db, me, tab = "project";
 
 function el(tag, props = {}, ...kids) {
@@ -95,26 +104,35 @@ async function render() {
     return app.replaceChildren(el("h1", {textContent:"أهلاً " + me.name}),
       card("حسابك بانتظار موافقة المدير."), btn("تحديث", render), out);
   }
-  const [people, projects, tasks, ideas] = await Promise.all([
+  const [people, projects, tasks, ideas, comments, reports, votes] = await Promise.all([
     run(db.from("profiles").select().order("name")),
-    run(db.from("projects").select().eq("active", true)),
+    run(db.from("projects").select().order("id", {ascending:false})),
     run(db.from("tasks").select().order("id")),
-    run(db.from("ideas").select().order("id", {ascending:false}))
+    run(db.from("ideas").select().order("id", {ascending:false})),
+    run(db.from("comments").select().order("id")),
+    run(db.from("reports").select().order("day", {ascending:false}).limit(60)),
+    run(db.from("votes").select())
   ]);
   const boss = me.role === "manager";
-  const project = projects[0];
+  const project = projects.find(p => p.active);
   const mine = project ? tasks.filter(t => t.project_id === project.id) : [];
   const nameOf = id => people.find(p => p.id === id)?.name ?? "";
-  const views = {project:projectView, tasks:tasksView, ideas:ideasView, team:teamView};
+  const today = new Date().toLocaleDateString("en-CA", {timeZone:"Asia/Damascus"});
+  const isLate = t => t.due && t.due < today && t.status !== "done";
+  const weight = t => t.status === "done" ? 3 : isLate(t) ? 0 : t.priority === "urgent" ? 1 : 2;
+  mine.sort((a, b) => weight(a) - weight(b));
+  const stageSelect = value => el("select", {}, Object.keys(STAGES).map(k =>
+    el("option", {value:k, textContent:"مرحلة: " + STAGES[k], selected:k === value})));
+  const views = {reports:reportsView, project:projectView, tasks:tasksView, ideas:ideasView, team:teamView};
 
   function projectView() {
     if (!project) {
-      if (!boss) return [card("ما في مشروع حالياً.")];
+      if (!boss) return [card("ما في مشروع حالياً."), ...archive()];
       const title = input("اسم المشروع"), date = input("", "date");
       date.value = new Date(Date.now() + 14 * 864e5).toLocaleDateString("en-CA");
       return [card(el("h2", {textContent:"مشروع جديد"}), title, muted("موعد التسليم"), date,
         btn("افتح المشروع", () => title.value.trim() && date.value &&
-          act(db.from("projects").insert({title:title.value.trim(), deadline:date.value}))))];
+          act(db.from("projects").insert({title:title.value.trim(), deadline:date.value})))), ...archive()];
     }
     const days = Math.round((new Date(project.deadline) - new Date(new Date().toLocaleDateString("en-CA"))) / 864e5);
     const count = st => mine.filter(t => t.status === st).length;
@@ -127,21 +145,95 @@ async function render() {
         el("div", {className:"bar"}, fill), muted("نسبة الإنجاز " + pct + "%")),
       el("div", {className:"stats"}, stat(count("new") + count("doing"), "للشغل"),
         stat(count("review"), "للمراجعة"), stat(count("done"), "خلصت")),
+      stagesCard(),
+      ...mine.filter(t => weight(t) < 2 && (boss || t.assignee === me.id)).map(alertCard),
       boss && btn("سكّر المشروع", () => confirm("متأكد؟") &&
-        act(db.from("projects").update({active:false}).eq("id", project.id)), "alt")];
+        act(db.from("projects").update({active:false}).eq("id", project.id)), "alt"),
+      ...archive()];
+  }
+
+  function stagesCard() {
+    const keys = Object.keys(STAGES), now = keys.indexOf(project.stage);
+    const dates = project.stage_dates || {};
+    const bar = el("div", {className:"steps"}, keys.map((k, i) =>
+      el("div", {textContent:STAGES[k], className:i < now ? "past" : i === now ? "now" : ""})));
+    const list = keys.filter(k => dates[k]).map(k => muted(STAGES[k] + ": " + dates[k]));
+    if (!boss) return card(el("h2", {textContent:"المراحل"}), bar, list);
+    const which = stageSelect(project.stage), date = input("", "date");
+    const save = values => act(db.from("projects").update(values).eq("id", project.id));
+    return card(el("h2", {textContent:"المراحل"}), bar, list, which, date,
+      btn("احفظ موعد المرحلة", () => date.value &&
+        save({stage_dates:{...dates, [which.value]:date.value}}), "alt"),
+      btn("خليها المرحلة الحالية", () => save({stage:which.value})));
+  }
+
+  function alertCard(t) {
+    return el("div", {className:"card" + (isLate(t) ? " late" : "")},
+      el("span", {className:"badge late", textContent:isLate(t) ? "متأخرة" : "مستعجلة"}),
+      el("b", {textContent:" " + t.title}), muted(nameOf(t.assignee) + (t.due ? " • " + t.due : "")));
+  }
+
+  function archive() {
+    const old = projects.filter(p => !p.active);
+    if (!old.length) return [];
+    return [el("h2", {textContent:"الأرشيف"}), ...old.map(p => {
+      const list = tasks.filter(t => t.project_id === p.id);
+      return card(el("b", {textContent:p.title}), muted(p.deadline + " • خلصت " +
+        list.filter(t => t.status === "done").length + " من " + list.length));
+    })];
+  }
+
+  function talk(t) {
+    const list = comments.filter(c => c.task_id === t.id);
+    const text = input("ملاحظة، سؤال أو رابط ملف");
+    const box = el("details", {open:opened.has(t.id)},
+      el("summary", {textContent:"المحادثة (" + list.length + ")"}),
+      list.map(c => muted(nameOf(c.author) + ": " + c.body)), text,
+      btn("ابعت", () => text.value.trim() &&
+        act(db.from("comments").insert({task_id:t.id, body:text.value.trim()})), "alt"));
+    box.addEventListener("toggle", () => box.open ? opened.add(t.id) : opened.delete(t.id));
+    return box;
+  }
+
+  function reportsView() {
+    const own = reports.find(r => r.author === me.id && r.day === today);
+    const area = (placeholder, value = "") => el("textarea", {placeholder, value});
+    const done = area("شو خلّصت؟", own?.done), next = area("شو رح تعمل؟", own?.next);
+    const blocked = area("شو معلّقك؟", own?.blocked);
+    const missing = people.filter(p => p.approved && !reports.some(r => r.author === p.id && r.day === today));
+    return [card(el("h2", {textContent:"تقريري اليوم"}), done, next, blocked,
+        btn("احفظ", () => (done.value + next.value + blocked.value).trim() &&
+          act(db.from("reports").upsert({done:done.value, next:next.value, blocked:blocked.value},
+            {onConflict:"author,day"})))),
+      boss && missing.length > 0 && card(muted("لسا ما كتبوا اليوم: " + missing.map(p => p.name).join("، "))),
+      ...reports.map(r => card(el("b", {textContent:nameOf(r.author) + " • " + r.day}),
+        muted("خلّص: " + r.done), muted("رح يعمل: " + r.next),
+        r.blocked && el("div", {className:"badge late", textContent:"معلّق: " + r.blocked})))];
   }
 
   function taskCard(t) {
     const move = s => act(db.rpc("set_task_status", {task_id:t.id, new_status:s}));
     const set = s => act(db.from("tasks").update({status:s}).eq("id", t.id));
     const own = t.assignee === me.id && t.status !== "done";
-    return card(el("span", {className:"badge " + t.status, textContent:STATUS[t.status]}),
+    const back = () => {
+      const why = prompt("ليش رجعتها؟");
+      if (!why?.trim()) return;
+      opened.add(t.id);
+      run(db.from("comments").insert({task_id:t.id, body:"رجعت للشغل: " + why.trim()}))
+        .then(() => set("doing"));
+    };
+    const node = card(el("span", {className:"badge " + t.status, textContent:STATUS[t.status]}),
+      t.priority === "urgent" && el("span", {className:"badge urgent", textContent:"مستعجلة"}),
+      isLate(t) && el("span", {className:"badge late", textContent:"متأخرة"}),
       el("h2", {textContent:t.title}), muted(t.details),
-      muted(nameOf(t.assignee) + (t.due ? " • " + t.due : "")),
+      muted(nameOf(t.assignee) + (t.due ? " • " + t.due : "") + " • " + STAGES[t.stage]),
       own && t.status !== "doing" && btn("بلشت فيها", () => move("doing"), "alt"),
       own && t.status !== "review" && btn("خلصت، راجعها", () => move("review")),
       boss && t.status !== "done" && btn("وافق (خلصت)", () => set("done")),
-      boss && (t.status === "review" || t.status === "done") && btn("رجّعها للشغل", () => set("doing"), "alt"));
+      boss && (t.status === "review" || t.status === "done") && btn("رجّعها للشغل", back, "alt"),
+      talk(t));
+    if (isLate(t)) node.classList.add("late");
+    return node;
   }
 
   function tasksView() {
@@ -153,10 +245,14 @@ async function render() {
     const who = el("select", {}, people.filter(p => p.approved).map(p =>
       el("option", {value:p.id, textContent:p.name})));
     const due = input("", "date");
-    return [card(el("h2", {textContent:"مهمة جديدة"}), title, details, who, due,
+    const stage = stageSelect(project.stage);
+    const priority = el("select", {}, el("option", {value:"normal", textContent:"أولوية عادية"}),
+      el("option", {value:"urgent", textContent:"مستعجلة"}));
+    return [card(el("h2", {textContent:"مهمة جديدة"}), title, details, who, stage, priority, due,
       btn("أضف", () => title.value.trim() && act(db.from("tasks").insert({
         project_id:project.id, title:title.value.trim(), details:details.value,
-        assignee:who.value, due:due.value || null})))), ...out];
+        assignee:who.value, due:due.value || null,
+        stage:stage.value, priority:priority.value})))), ...out];
   }
 
   function ideasView() {
@@ -165,10 +261,25 @@ async function render() {
     const set = (i, status) => act(db.from("ideas").update({status}).eq("id", i.id));
     return [card(title, body, btn("اقترح", () => title.value.trim() &&
         act(db.from("ideas").insert({title:title.value.trim(), body:body.value})))),
-      ...ideas.map(i => card(el("span", {className:"badge " + i.status, textContent:labels[i.status]}),
+      ...ideas.map(i => {
+        const all = votes.filter(v => v.idea_id === i.id);
+        const voted = all.some(v => v.voter === me.id);
+        const vote = () => act(voted ? db.from("votes").delete().eq("idea_id", i.id).eq("voter", me.id)
+          : db.from("votes").insert({idea_id:i.id}));
+        const start = async () => {
+          if (!confirm("نفتح مشروع من هالفكرة بموعد بعد أسبوعين؟")) return;
+          await run(db.from("projects").insert({title:i.title,
+            deadline:new Date(Date.now() + 14 * 864e5).toLocaleDateString("en-CA")}));
+          tab = "project";
+          set(i, "accepted");
+        };
+        return card(el("span", {className:"badge " + i.status, textContent:labels[i.status]}),
         el("h2", {textContent:i.title}), muted(i.body), muted(nameOf(i.author)),
+        btn("👍 " + all.length + (voted ? " (صوّتت)" : ""), vote, voted ? "" : "alt"),
+        boss && !project && btn("حوّلها لمشروع", start),
         boss && btn("اقبل", () => set(i, "accepted")),
-        boss && btn("ارفض", () => set(i, "rejected"), "alt")))];
+        boss && btn("ارفض", () => set(i, "rejected"), "alt"));
+      })];
   }
 
   function teamView() {
@@ -181,8 +292,8 @@ async function render() {
         : btn("وافق", () => set(p, {approved:true}))))), out];
   }
 
-  const names = {project:"المشروع", tasks:boss ? "المهام" : "مهامي", ideas:"الأفكار", team:"الفريق"};
-  const icons = {project:"🚀", tasks:"✅", ideas:"💡", team:"👥"};
+  const names = {project:"المشروع", tasks:boss ? "المهام" : "مهامي", reports:"اليومي", ideas:"الأفكار", team:"الفريق"};
+  const icons = {reports:"📝", project:"🚀", tasks:"✅", ideas:"💡", team:"👥"};
   const navButton = k => {
     const b = btn("", () => { tab = k; render(); }, k === tab ? "on" : "");
     b.append(el("span", {textContent:icons[k]}), names[k]);
